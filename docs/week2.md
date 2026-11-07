@@ -1,11 +1,3 @@
----
-tags:
-  - minidist
-  - week2
-  - http
-created: 2026-11-07
----
-
 # Week 2：HTTP 服务骨架（v0.1-http-kv）
 
 > 环境：WSL2 + Ubuntu，8 核，Go 1.27.2，`ulimit -n 65535`，客户端与服务端同机。
