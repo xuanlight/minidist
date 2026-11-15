@@ -1,21 +1,52 @@
 package kv
 
-import "sync"
+import (
+	"fmt"
+	"sync"
 
-// Store 是并发安全的内存KV
+	"minidist/internal/wal"
+)
+
+// Store 是并发安全的内存 KV：所有写操作先落 WAL，成功后才改内存。
+//
+// 锁顺序：wmu → mu，禁止反向获取（否则死锁）。
 type Store struct {
-	mu sync.RWMutex
-	m  map[string]string
+	mu  sync.RWMutex // 保护 m
+	wmu sync.Mutex   // 串行化写路径：wal.Append 不是并发安全的
+	m   map[string]string
+	w   *wal.WAL
 }
 
-func NewStore() *Store {
-	return &Store{m: make(map[string]string)}
+// Open 从 WAL 恢复内存状态，并打开日志准备追加。
+func Open(path string) (*Store, error) {
+	recs, valid, err := wal.Recover(path)
+	if err != nil {
+		return nil, fmt.Errorf("kv: recover: %w", err)
+	}
+	if err := wal.TruncateTo(path, valid); err != nil {
+		return nil, fmt.Errorf("kv: truncate: %w", err)
+	}
+
+	w, err := wal.Open(path, wal.Options{SyncEvery: 1})
+	if err != nil {
+		return nil, fmt.Errorf("kv: open wal: %w", err)
+	}
+
+	s := &Store{m: make(map[string]string, len(recs)), w: w}
+	for _, rec := range recs {
+		s.apply(rec)
+	}
+	return s, nil
 }
 
-func (s *Store) Put(key, value string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.m[key] = value
+// apply 只改内存，不写日志（恢复时用）。
+func (s *Store) apply(rec wal.Record) {
+	switch rec.Op {
+	case wal.OpPut:
+		s.m[rec.Key] = rec.Value
+	case wal.OpDelete:
+		delete(s.m, rec.Key)
+	}
 }
 
 func (s *Store) Get(key string) (string, bool) {
@@ -25,18 +56,48 @@ func (s *Store) Get(key string) (string, bool) {
 	return v, ok
 }
 
-func (s *Store) Delete(key string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.m[key]; !ok {
-		return false
-	}
-	delete(s.m, key)
-	return true
-}
-
 func (s *Store) Len() int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return len(s.m)
 }
+
+func (s *Store) Put(key, value string) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+
+	// 先写日志：失败就不碰内存
+	if err := s.w.Append(wal.OpPut, key, value); err != nil {
+		return fmt.Errorf("kv: put %q: %w", key, err)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.m[key] = value
+	return nil
+}
+
+func (s *Store) Delete(key string) (bool, error) {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+
+	s.mu.RLock()
+	_, exists := s.m[key]
+	s.mu.RUnlock()
+
+	if !exists {
+		return false, nil
+	}
+
+	if err := s.w.Append(wal.OpDelete, key, ""); err != nil {
+		return true, fmt.Errorf("kv: delete %q: %w", key, err)
+	}
+
+	s.mu.Lock()
+	delete(s.m, key)
+	s.mu.Unlock()
+
+	return true, nil
+}
+
+func (s *Store) Close() error { return s.w.Close() }

@@ -24,6 +24,7 @@ type Config struct {
 	LogLevel       slog.Level
 	RequestTimeout time.Duration
 	ShutdownGrace  time.Duration
+	WALPath        string
 }
 
 // Load 解析命令行参数和环境变量，返回配置。
@@ -36,12 +37,14 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 	logLevel := envOr(getenv, "MINIDIST_LOG_LEVEL", "info")
 	requestTimeout := envOr(getenv, "MINIDIST_REQUEST_TIMEOUT", DefaultRequestTimeout.String())
 	shutdownGrace := envOr(getenv, "MINIDIST_SHUTDOWN_GRACE", DefaultShutdownGrace.String())
+	walPath := envOr(getenv, "MINIDIST_WAL", "data/wal")
 
 	flags := flag.NewFlagSet("minidist", flag.ContinueOnError)
 	flags.StringVar(&addr, "addr", addr, "listen address")
 	flags.StringVar(&logLevel, "log-level", logLevel, "log level")
 	flags.StringVar(&requestTimeout, "request-timeout", requestTimeout, "request timeout")
 	flags.StringVar(&shutdownGrace, "shutdown-grace", shutdownGrace, "shutdown grace period")
+	flags.StringVar(&walPath, "wal", walPath, "wal file path")
 	if err := flags.Parse(args); err != nil {
 		return Config{}, fmt.Errorf("parse flags: %w", err)
 	}
@@ -69,6 +72,7 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 		LogLevel:       level,
 		RequestTimeout: requestTimeoutValue,
 		ShutdownGrace:  shutdownGraceValue,
+		WALPath:        walPath,
 	}, nil
 }
 

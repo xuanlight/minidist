@@ -76,3 +76,36 @@ func TestLoadDefaultsDurations(t *testing.T) {
 		t.Fatalf("durations = %v / %v", cfg.RequestTimeout, cfg.ShutdownGrace)
 	}
 }
+
+func TestLoadWALPath(t *testing.T) {
+	t.Run("default", func(t *testing.T) {
+		cfg, err := config.Load(nil, fakeEnv(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.WALPath != "data/wal" {
+			t.Fatalf("WALPath = %q", cfg.WALPath)
+		}
+	})
+
+	t.Run("from env", func(t *testing.T) {
+		cfg, err := config.Load(nil, fakeEnv(map[string]string{"MINIDIST_WAL": "/tmp/a"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.WALPath != "/tmp/a" {
+			t.Fatalf("WALPath = %q", cfg.WALPath)
+		}
+	})
+
+	t.Run("flag beats env", func(t *testing.T) {
+		cfg, err := config.Load([]string{"-wal=/tmp/b"},
+			fakeEnv(map[string]string{"MINIDIST_WAL": "/tmp/a"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.WALPath != "/tmp/b" {
+			t.Fatalf("WALPath = %q, 优先级错了", cfg.WALPath)
+		}
+	})
+}

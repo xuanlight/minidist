@@ -22,7 +22,7 @@ func Open(path string, opts Options) (*WAL, error) {
 	// OpenFile(O_CREATE|O_WRONLY|O_APPEND, 0644)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
-		return nil, fmt.Errorf("wal: open %s, %w", path, err)
+		return nil, fmt.Errorf("wal: open %s: %w", path, err)
 	}
 	// 返回 &WAL{...}
 	return &WAL{f: f, opts: opts}, nil

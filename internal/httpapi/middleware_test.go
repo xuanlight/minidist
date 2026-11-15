@@ -8,13 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"minidist/internal/kv"
 	"minidist/internal/service"
 )
 
 func TestTimeoutCancelsContext(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s := New(service.New(kv.NewStore()), logger, 50*time.Millisecond)
+	s := New(service.New(newTestStore(t)), logger, 50*time.Millisecond)
 
 	var canceled bool
 	h := s.withTimeout(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -28,8 +29,16 @@ func main() {
 		Level: cfg.LogLevel,
 	}))
 
-	// 装配：store（数据）→ service（业务）→ httpapi（传输）
-	store := kv.NewStore()
+	if err := os.MkdirAll(filepath.Dir(cfg.WALPath), 0o755); err != nil {
+		logger.Error("create data dir", "err", err)
+		os.Exit(1)
+	}
+	store, err := kv.Open(cfg.WALPath)
+	if err != nil {
+		logger.Error("open store", "err", err)
+		os.Exit(1)
+	}
+	defer store.Close()
 	svc := service.New(store)
 	api := httpapi.New(svc, logger, cfg.RequestTimeout)
 

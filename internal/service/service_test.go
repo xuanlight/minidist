@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -15,12 +16,20 @@ var _ service.Store = (*kv.Store)(nil)
 // fakeStore 证明 service 不依赖 kv——只要有这四个方法就算实现了接口。
 type fakeStore struct{ m map[string]string }
 
+// failingStore 让每个写操作都失败，用来测"存储错误"的传播。
+type failingStore struct{ err error }
+
 func newFake() *fakeStore { return &fakeStore{m: map[string]string{}} }
 
-func (f *fakeStore) Put(k, v string)             { f.m[k] = v }
-func (f *fakeStore) Get(k string) (string, bool) { v, ok := f.m[k]; return v, ok }
-func (f *fakeStore) Delete(k string) bool        { _, ok := f.m[k]; delete(f.m, k); return ok }
-func (f *fakeStore) Len() int                    { return len(f.m) }
+func (f *fakeStore) Put(k, v string) error         { f.m[k] = v; return nil }
+func (f *fakeStore) Get(k string) (string, bool)   { v, ok := f.m[k]; return v, ok }
+func (f *fakeStore) Delete(k string) (bool, error) { _, ok := f.m[k]; delete(f.m, k); return ok, nil }
+func (f *fakeStore) Len() int                      { return len(f.m) }
+
+func (f failingStore) Put(string, string) error    { return f.err }
+func (f failingStore) Get(string) (string, bool)   { return "", false }
+func (f failingStore) Delete(string) (bool, error) { return false, f.err }
+func (f failingStore) Len() int                    { return 0 }
 
 func TestPutValidation(t *testing.T) {
 	tests := []struct {
@@ -72,5 +81,19 @@ func TestDeleteMissing(t *testing.T) {
 	svc := service.New(newFake())
 	if err := svc.Delete("nope"); !errors.Is(err, service.ErrNotFound) {
 		t.Fatalf("Delete missing = %v, want ErrNotFound", err)
+	}
+}
+
+func TestStorageFailure(t *testing.T) {
+	base := os.ErrPermission
+	svc := service.New(failingStore{err: base})
+
+	err := svc.Put("k", "v")
+
+	if !errors.Is(err, service.ErrStorage) {
+		t.Fatalf("应为存储错误: %v", err)
+	}
+	if !errors.Is(err, base) {
+		t.Fatalf("根因链断了: %v", err) // ← 验证第二个 %w
 	}
 }

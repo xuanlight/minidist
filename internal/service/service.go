@@ -11,9 +11,9 @@ import (
 // 接口定义在【使用方】：kv 包不需要 import service，
 // 只要方法签名对得上，就自动满足这个接口（隐式实现）。
 type Store interface {
-	Put(key, value string)
+	Put(key, value string) error
 	Get(key string) (string, bool)
-	Delete(key string) bool
+	Delete(key string) (bool, error)
 	Len() int
 }
 
@@ -27,6 +27,7 @@ var (
 	ErrNotFound   = errors.New("key not found")
 	ErrInvalidKey = errors.New("invalid key")
 	ErrTooLarge   = errors.New("value too large")
+	ErrStorage    = errors.New("storage failure")
 )
 
 type Service struct {
@@ -42,7 +43,10 @@ func (s *Service) Put(key, value string) error {
 	if len(value) > MaxValueLen {
 		return fmt.Errorf("%w: %d > %d bytes", ErrTooLarge, len(value), MaxValueLen)
 	}
-	s.store.Put(key, value)
+
+	if err := s.store.Put(key, value); err != nil {
+		return fmt.Errorf("put: %q %w: %w", key, ErrStorage, err)
+	}
 	return nil
 }
 
@@ -61,8 +65,12 @@ func (s *Service) Delete(key string) error {
 	if err := validateKey(key); err != nil {
 		return err
 	}
-	if !s.store.Delete(key) {
-		return fmt.Errorf("delete %q: %w", key, ErrNotFound)
+	exists, err := s.store.Delete(key)
+	if err != nil {
+		return fmt.Errorf("store: delete: %q: %w %w", key, ErrStorage, err)
+	}
+	if !exists {
+		return fmt.Errorf("delete: %q: %w", key, ErrNotFound)
 	}
 	return nil
 }

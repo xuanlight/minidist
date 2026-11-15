@@ -48,6 +48,8 @@ func (s *Server) writeServiceError(w http.ResponseWriter, r *http.Request, err e
 		s.fail(w, r, http.StatusBadRequest, "invalid_key", err.Error())
 	case errors.Is(err, service.ErrTooLarge):
 		s.fail(w, r, http.StatusRequestEntityTooLarge, "too_large", err.Error())
+	case errors.Is(err, service.ErrStorage):
+		s.fail(w, r, http.StatusInternalServerError, "storage", "storage failure")
 	default:
 		// 500 的细节只进日志，不回给客户端
 		s.fail(w, r, http.StatusInternalServerError, "internal", "internal error")

@@ -3,10 +3,12 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,11 +17,22 @@ import (
 	"minidist/internal/service"
 )
 
-// newTestHandler 每次返回一套全新的 handler + 空 store，用例之间互不影响。
+// newTestStore 在临时目录里开一个带 WAL 的 store，测试结束自动关闭。
+func newTestStore(t *testing.T) *kv.Store {
+	t.Helper()
+	store, err := kv.Open(filepath.Join(t.TempDir(), "wal"))
+	if err != nil {
+		t.Fatalf("kv.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	return store
+}
+
+// newTestHandler 每次返回一套全新的 handler，用例之间互不影响。
 func newTestHandler(t *testing.T) *Server {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return New(service.New(kv.NewStore()), logger, time.Second)
+	return New(service.New(newTestStore(t)), logger, time.Second)
 }
 
 func TestReadyz(t *testing.T) {
@@ -132,7 +145,7 @@ func TestStats(t *testing.T) {
 func TestRecoverReturns500(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
-	s := New(service.New(kv.NewStore()), logger, time.Second)
+	s := New(service.New(newTestStore(t)), logger, time.Second)
 
 	h := s.withRecover(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		panic("boom")
@@ -155,7 +168,7 @@ func TestRecoverReturns500(t *testing.T) {
 func TestLoggingDefaultsTo200(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
-	s := New(service.New(kv.NewStore()), logger, time.Second)
+	s := New(service.New(newTestStore(t)), logger, time.Second)
 
 	h := s.withLogging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("x")) // 故意不调 WriteHeader
@@ -168,6 +181,33 @@ func TestLoggingDefaultsTo200(t *testing.T) {
 	}
 	if entry["status"] != float64(http.StatusOK) {
 		t.Fatalf("status = %v, want 200", entry["status"])
+	}
+}
+
+// failingStore 让所有写操作失败，用来验证"存储错误 → 500"。
+type failingStore struct{ err error }
+
+func (f failingStore) Put(string, string) error    { return f.err }
+func (f failingStore) Get(string) (string, bool)   { return "", false }
+func (f failingStore) Delete(string) (bool, error) { return false, f.err }
+func (f failingStore) Len() int                    { return 0 }
+
+func TestStorageFailureReturns500(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := service.New(failingStore{err: errors.New("disk full")})
+	s := New(svc, logger, time.Second)
+
+	rec := do(s, "PUT", "/v1/kv/x", `{"value":"v"}`)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+
+	var got errorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("body 不是 JSON: %v", err)
+	}
+	if got.Error.Code != "storage" {
+		t.Fatalf("code = %q, want storage", got.Error.Code)
 	}
 }
 
