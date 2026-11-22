@@ -119,3 +119,99 @@ func TestConcurrentPut(t *testing.T) {
 		t.Fatalf("Len = %d, want 50", got)
 	}
 }
+
+func TestScan(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "wal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	for _, k := range []string{"zebra", "apple", "mango", "user:1", "user:2", "banana"} {
+		if err := s.Put(k, "v-"+k); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("full", func(t *testing.T) {
+		got, err := s.Scan("", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 6 {
+			t.Fatalf("len = %d", len(got))
+		}
+		for i := 1; i < len(got); i++ {
+			if got[i-1].Key > got[i].Key {
+				t.Fatalf("乱序: %q > %q", got[i-1].Key, got[i].Key)
+			}
+		}
+	})
+
+	t.Run("prefix", func(t *testing.T) {
+		got, _ := s.Scan("user:", 0)
+		if len(got) != 2 {
+			t.Fatalf("len = %d, want 2", len(got))
+		}
+	})
+
+	t.Run("no match", func(t *testing.T) {
+		got, _ := s.Scan("nope:", 0)
+		if got == nil || len(got) != 0 {
+			t.Fatalf("got %#v, want 非 nil 空切片", got)
+		}
+	})
+
+	t.Run("limit", func(t *testing.T) {
+		got, _ := s.Scan("", 3)
+		if len(got) != 3 {
+			t.Fatalf("len = %d", len(got))
+		}
+		if got[0].Key != "apple" {
+			t.Fatalf("最小 key = %q, want apple", got[0].Key)
+		}
+	})
+
+	t.Run("negative limit", func(t *testing.T) {
+		got, _ := s.Scan("", -1)
+		if len(got) != 6 {
+			t.Fatalf("len = %d", len(got))
+		}
+	})
+}
+
+func TestScanConcurrent(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "wal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	for i := 0; i < 100; i++ {
+		if err := s.Put(fmt.Sprintf("k%03d", i), "v"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				if j%2 == 0 {
+					if _, err := s.Scan("", 10); err != nil {
+						t.Error(err)
+						return
+					}
+				} else {
+					if err := s.Put(fmt.Sprintf("k%03d", j), "v"); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}

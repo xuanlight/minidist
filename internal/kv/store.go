@@ -2,6 +2,8 @@ package kv
 
 import (
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 
 	"minidist/internal/wal"
@@ -101,3 +103,34 @@ func (s *Store) Delete(key string) (bool, error) {
 }
 
 func (s *Store) Close() error { return s.w.Close() }
+
+type Entry struct {
+	Key   string
+	Value string
+}
+
+// Scan 返回以 prefix 开头的条目，按 Key 升序，最多 limit 条。
+// prefix 为空表示全量；limit <= 0 表示不限。
+// 语义：返回调用那一刻的快照，之后的写入不出现在结果里。
+func (s *Store) Scan(prefix string, limit int) ([]Entry, error) {
+	s.mu.RLock()
+	entries := make([]Entry, 0, len(s.m))
+	for k, v := range s.m {
+		if prefix == "" || strings.HasPrefix(k, prefix) {
+			entries = append(entries, Entry{Key: k, Value: v})
+		}
+	}
+	s.mu.RUnlock()
+
+	// Outer Lock sort
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].Key < entries[j].Key
+	})
+
+	// limit truncation
+	if limit > 0 && len(entries) > limit {
+		entries = entries[:limit]
+	}
+
+	return entries, nil
+}
