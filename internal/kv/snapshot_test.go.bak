@@ -1,0 +1,69 @@
+package kv
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestSnapshotRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "wal")
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ {
+		if err := s.Put(fmt.Sprintf("k%03d", i), "v"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SaveSnapshot(path + ".snap"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if s2.Len() != 100 {
+		t.Fatalf("Len = %d, want 100", s2.Len())
+	}
+	if v, ok := s2.Get("k050"); !ok || v != "v" {
+		t.Fatalf("k050 = %q,%v", v, ok)
+	}
+}
+
+func TestSnapshotMissingFallsBackToWAL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "wal")
+	s, _ := Open(path)
+	s.Put("a", "1")
+	s.Close()
+
+	// 不写快照，直接重开 → 只能靠 WAL
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if v, ok := s2.Get("a"); !ok || v != "1" {
+		t.Fatalf("got %q,%v", v, ok)
+	}
+}
+
+func TestSnapshotBadMagic(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "wal")
+	snap := path + ".snap"
+	if err := os.WriteFile(snap, []byte("XXXXXXXXXXXXX"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Open(path); err == nil {
+		t.Fatal("坏 magic 应该报错")
+	}
+}

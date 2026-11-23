@@ -19,8 +19,18 @@ type Store struct {
 	w   *wal.WAL
 }
 
-// Open 从 WAL 恢复内存状态，并打开日志准备追加。
+// Open 从快照与 WAL 恢复内存状态，并打开日志准备追加。
+//
+// 恢复顺序：快照（旧状态）→ WAL（之后的增量）。
+// 两者重叠时靠 apply 的幂等性兜底（PUT/DELETE 重复执行结果相同）。
 func Open(path string) (*Store, error) {
+	// ① 先读快照；文件不存在时返回空，不算错误
+	snapRecs, _, err := LoadSnapshot(path + ".snap")
+	if err != nil {
+		return nil, fmt.Errorf("kv: load snapshot: %w", err)
+	}
+
+	// ② WAL 恢复，并截断损坏的尾部
 	recs, valid, err := wal.Recover(path)
 	if err != nil {
 		return nil, fmt.Errorf("kv: recover: %w", err)
@@ -29,12 +39,17 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("kv: truncate: %w", err)
 	}
 
+	// ③ 打开日志准备追加
 	w, err := wal.Open(path, wal.Options{SyncEvery: 1})
 	if err != nil {
 		return nil, fmt.Errorf("kv: open wal: %w", err)
 	}
 
-	s := &Store{m: make(map[string]string, len(recs)), w: w}
+	// ④ 回放：快照在前，WAL 在后
+	s := &Store{m: make(map[string]string, len(snapRecs)+len(recs)), w: w}
+	for _, rec := range snapRecs {
+		s.apply(rec)
+	}
 	for _, rec := range recs {
 		s.apply(rec)
 	}
@@ -122,12 +137,12 @@ func (s *Store) Scan(prefix string, limit int) ([]Entry, error) {
 	}
 	s.mu.RUnlock()
 
-	// Outer Lock sort
+	// 锁外排序：不能持锁做 O(n log n)
 	sort.Slice(entries, func(i, j int) bool {
 		return entries[i].Key < entries[j].Key
 	})
 
-	// limit truncation
+	// 截断必须在排序之后：要的是字典序最小的 limit 条
 	if limit > 0 && len(entries) > limit {
 		entries = entries[:limit]
 	}
