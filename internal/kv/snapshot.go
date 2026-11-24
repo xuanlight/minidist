@@ -22,18 +22,18 @@ const snapHeaderSize = 4 + 1 + 8
 
 // SaveSnapshot 把当前内存状态全量写成快照文件（原子替换）。
 //
-// 语义：
-//   - 持 wmu，与写路径互斥，保证快照内容与 walOffset 属于同一时间点；
-//   - 锁内只拷贝，写盘在锁外完成；
-//   - 先写 path+".tmp"，fsync 后 rename，任何一步失败都不留半成品。
-//
-// 它不截断 WAL——那是 Compact 的职责。
+// walOffset 取当前 WAL 长度：重启时从该位置之后继续重放即可。
+// Compaction 场景不要直接调它，用 Compact——那里 offset 必须是 0。
 func (s *Store) SaveSnapshot(path string) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
+	return s.saveSnapshotLocked(path, s.w.Size())
+}
 
-	offset := s.w.Size()
-
+// saveSnapshotLocked 是 SaveSnapshot 的内部实现，调用方必须已持有 wmu。
+//
+// offset 的语义：快照之后需要重放的 WAL 起始字节。
+func (s *Store) saveSnapshotLocked(path string, offset int64) error {
 	s.mu.RLock()
 	entries := make([]Entry, 0, len(s.m))
 	for k, v := range s.m {

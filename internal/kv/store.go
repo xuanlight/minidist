@@ -13,10 +13,11 @@ import (
 //
 // 锁顺序：wmu → mu，禁止反向获取（否则死锁）。
 type Store struct {
-	mu  sync.RWMutex // 保护 m
-	wmu sync.Mutex   // 串行化写路径：wal.Append 不是并发安全的
-	m   map[string]string
-	w   *wal.WAL
+	mu       sync.RWMutex // 保护 m
+	wmu      sync.Mutex   // 串行化写路径：wal.Append 不是并发安全的
+	m        map[string]string
+	w        *wal.WAL
+	snapPath string // 快照文件路径，Compact 用
 }
 
 // Open 从快照与 WAL 恢复内存状态，并打开日志准备追加。
@@ -24,8 +25,10 @@ type Store struct {
 // 恢复顺序：快照（旧状态）→ WAL（之后的增量）。
 // 两者重叠时靠 apply 的幂等性兜底（PUT/DELETE 重复执行结果相同）。
 func Open(path string) (*Store, error) {
+	snapPath := path + ".snap"
+
 	// ① 先读快照；文件不存在时返回空，不算错误
-	snapRecs, _, err := LoadSnapshot(path + ".snap")
+	snapRecs, _, err := LoadSnapshot(snapPath)
 	if err != nil {
 		return nil, fmt.Errorf("kv: load snapshot: %w", err)
 	}
@@ -46,7 +49,11 @@ func Open(path string) (*Store, error) {
 	}
 
 	// ④ 回放：快照在前，WAL 在后
-	s := &Store{m: make(map[string]string, len(snapRecs)+len(recs)), w: w}
+	s := &Store{
+		m:        make(map[string]string, len(snapRecs)+len(recs)),
+		w:        w,
+		snapPath: snapPath,
+	}
 	for _, rec := range snapRecs {
 		s.apply(rec)
 	}
@@ -54,6 +61,29 @@ func Open(path string) (*Store, error) {
 		s.apply(rec)
 	}
 	return s, nil
+}
+
+// Compact 把内存状态写成快照，然后把 WAL 清空。
+//
+// 顺序不可交换：先落盘快照，再截断日志。
+//
+//	崩溃在快照前/中 → 旧快照 + 完整 WAL，重放即可恢复
+//	崩溃在截断前   → 新快照 + 完整 WAL，重复重放（幂等）
+//	崩溃在截断后   → 新快照 + 空 WAL，正好
+//
+// 快照里的 offset 必须是 0：截断后 WAL 从 0 开始重放。
+// 两步必须在同一把 wmu 内完成，否则中间的 Put 会被截断抹掉。
+func (s *Store) Compact() error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+
+	if err := s.saveSnapshotLocked(s.snapPath, 0); err != nil {
+		return fmt.Errorf("kv: compact snapshot: %w", err)
+	}
+	if err := s.w.Truncate(0); err != nil {
+		return fmt.Errorf("kv: compact truncate: %w", err)
+	}
+	return nil
 }
 
 // apply 只改内存，不写日志（恢复时用）。

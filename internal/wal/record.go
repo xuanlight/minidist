@@ -120,3 +120,7 @@ func decodeRecord(r *bufio.Reader) (Record, error) {
 
 	return Record{Op: op, Key: string(key), Value: string(value)}, nil
 }
+
+// record.go 里加两个薄导出（或把 encodeRecord/decodeRecord 直接改名导出）
+func EncodeRecord(rec Record, buf []byte) []byte   { return encodeRecord(rec, buf) }
+func DecodeRecord(r *bufio.Reader) (Record, error) { return decodeRecord(r) }
