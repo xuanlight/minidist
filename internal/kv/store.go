@@ -22,9 +22,14 @@ type Store struct {
 
 // Open 从快照与 WAL 恢复内存状态，并打开日志准备追加。
 //
-// 恢复顺序：快照（旧状态）→ WAL（之后的增量）。
-// 两者重叠时靠 apply 的幂等性兜底（PUT/DELETE 重复执行结果相同）。
-func Open(path string) (*Store, error) {
+// 生产路径：每条写入都 fsync（SyncEvery=1）。
+func Open(path string) (*Store, error) { return openWith(path, 1) }
+
+// openWith 与 Open 行为相同，但可以指定 fsync 策略。
+//
+// 仅供测试使用：压测灌 10 万条数据时若每条都 fsync 需要约 94 秒，
+// 测试里传 1000 可以把 fsync 摊销到千分之一。
+func openWith(path string, syncEvery int) (*Store, error) {
 	snapPath := path + ".snap"
 
 	// ① 先读快照；文件不存在时返回空，不算错误
@@ -43,12 +48,12 @@ func Open(path string) (*Store, error) {
 	}
 
 	// ③ 打开日志准备追加
-	w, err := wal.Open(path, wal.Options{SyncEvery: 1})
+	w, err := wal.Open(path, wal.Options{SyncEvery: syncEvery})
 	if err != nil {
 		return nil, fmt.Errorf("kv: open wal: %w", err)
 	}
 
-	// ④ 回放：快照在前，WAL 在后
+	// ④ 回放：快照在前，WAL 在后（两者重叠时靠幂等兜底）
 	s := &Store{
 		m:        make(map[string]string, len(snapRecs)+len(recs)),
 		w:        w,
