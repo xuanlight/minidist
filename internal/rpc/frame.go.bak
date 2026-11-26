@@ -1,0 +1,90 @@
+package rpc
+
+import (
+	"encoding/binary"
+	"io"
+	"errors"
+	"fmt"
+)
+
+type Kind byte
+
+const (
+	KindRequest  Kind = 1
+	KindResponse Kind = 2
+)
+
+const (
+	magic      uint32 = 0x52485631 //"RKV1"
+	version    byte   = 1
+	headerSize        = 18
+	MaxPayload        = 4 << 20 // 4 MiB
+)
+
+type Frame struct {
+	Kind      Kind
+	RequestID uint64
+	Payload   []byte
+}
+
+var (
+	ErrBadMagic = errors.New("rpc: bad magic")
+	ErrVersion  = errors.New("rpc: unsupported version")
+	ErrTooLarge = errors.New("rpc: frame too large")
+	ErrBadKind  = errors.New("rpc: unknown frame kind")
+)
+
+// 把一帧完整写到w
+func WriteFrame(w io.Writer, f Frame) error {
+	if len(f.Payload) > MaxPayload {
+		return fmt.Errorf("%w: %d > %d", ErrTooLarge, len(f.Payload), MaxPayload)
+	}
+
+	var head [headerSize]byte
+	binary.BigEndian.PutUint32(head[0:4], magic)
+	head[4] = version
+	head[5] = byte(f.Kind)
+	binary.BigEndian.PutUint32(head[6:14], f.RequestID)
+	binary.BigEndian.PutUint32(head[14:18], uint32(len(f.Payload)))
+
+	w = binary.AppendUint32(f.Payload, head)	
+	return nil
+}
+
+// 从r读一帧，然后返回的Payload按照length分配并装满
+func ReadFrame(r io.Reader) (Frame, error) {
+	var head [headerSize]byte
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, 19))
+	if err != nil {
+		if len(r.Body < 19) {
+			return Frame{}, fmt.Errorf("%w: %d", io.UnexpectedEOF, len(r.Body))
+		}
+	}
+
+	if m := binary.BigEndian.Uint32(head[0:4]); m != magic {
+		return Frame{}, fmt.Errorf("rpc: %w", ErrBadMagic)
+	}
+
+	if vers := head[4]; vers != version {
+		return Frame{}, fmt.Errorf("rpc: %w", ErrVersion)
+	}
+
+	if kind := head[5]; kind != KindResponse && kind != KindRequest {
+		return Frame{}, fmt.Errorf("rpc: %w", ErrBadKind)
+	}
+
+	n := binary.BigEndian.Uint32(head[0:4])
+	if n > MaxPayload {
+		return Frame{}, fmt.Errorf("rpc: %w: %d > %d", ErrTooLarge, n, MaxPayload)
+	}
+
+	payload := make([]byte, n)
+	payload = io.LimitReader(r.Body, n)
+
+	return  Frame{
+		Kind: Kind(head[5])
+		RequestID: binary.BigEndian.Uint64(head[6:14])
+		Payload: payload
+	}, nil
+}

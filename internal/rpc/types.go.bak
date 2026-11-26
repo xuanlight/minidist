@@ -1,0 +1,10 @@
+package rpc
+
+type Op byte
+
+const (
+	OpPut    Op = 1
+	OpGet    Op = 2
+	OpDelete Op = 3
+	OpScan   Op = 4
+)
