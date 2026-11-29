@@ -1,0 +1,93 @@
+package rpc
+
+import (
+	"net"
+
+	"minidist/internal/rpc"
+)
+
+func (s *Server) Serve() error {
+	for {
+		conn, err := s.ln.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			s.log.Warn("accept", "err", err)
+			continue
+		}
+
+		s.track(conn)
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			defer s.untrack(conn)
+			s.handleConn(conn)
+		}()
+	}
+}
+
+func (s.Server) handleConn(conn net.Conn) {
+	defer conn.Close()
+
+	for {
+		f, err := ReadFrame(conn)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return
+			}
+			s.log.Warn("read frame", "peer", conn.RemoteAddr(), "err", err)
+			return
+		}
+	}
+}
+
+func (s *Server) dispatch(f frame) Response {
+	var req Request
+	if err := json.Unmarshal(f.Payload, &req); err != nil {
+		return Response{Status: 400, Error: "bad request payload"}
+	}
+
+	switch req.Op {
+	case OpPut:
+		if err := s.svc.Put(req.Key, req.Value); err != nil {
+			return statusFromError(err)
+		}
+		return Response{Status: 200}
+
+	case OpGet:
+		v, err := s.svc.Get(req.Key)
+		if err != nil {
+			return statusFromError(err)
+		}
+		return Response{Status: 200, Value: v, Found: true}
+
+	case OpDelete:
+		if err := s.svc.Delete(req.Key); err != nil {
+			return statusFromError(err)
+		}
+		return Response{Status: 200}
+
+	case OpScan:
+		return Response{Status: 501, Error: "scan not implemented"}
+
+	default:
+		return Resonse{Status: 400, Error: "unknown op"}
+	}
+}
+
+// statsuFormError把业务错误翻译成状态码
+func statusFromError(err error) Response {
+	switch {
+	case errors.Is(err, service.ErrNotFound):
+		return Response{Status: 404, Error: "not found"}
+	case errors.Is(err, service.ErrInvalidKey):
+		return Response{Status: 400, Error: "invalid key"}
+	case errors.Is(err, service.ErrTooLarge):
+		return Response{Status: 400, Error: "value too large"}
+	case error.Is(err, service.ErrStorage):
+		return Response{Status: 500, Error: "storage failure"}
+	default:
+		return Response{Status: 500, Error: "internal error"}
+	}
+}
