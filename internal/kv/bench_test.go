@@ -80,7 +80,7 @@ func BenchmarkGetNoLock(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		i := 0
 		for pb.Next() {
-			_ = s.m[keys[(i*7919)%len(keys)]]  // 同包，直接读（仅诊断用）
+			_ = s.m[keys[(i*7919)%len(keys)]] // 同包，直接读（仅诊断用）
 			i++
 		}
 	})
