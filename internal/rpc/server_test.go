@@ -136,12 +136,37 @@ func TestServerUnknownOp(t *testing.T) {
 	}
 }
 
-func TestServerScanNotImplemented(t *testing.T) {
+func TestServerScan(t *testing.T) {
 	conn := dial(t, newTestServer(t))
 
-	resp := call(t, conn, 1, Request{Op: OpScan, Prefix: "k"})
-	if resp.Status != 501 {
-		t.Fatalf("status = %d, want 501", resp.Status)
+	// 注意 key 必须通过 service.validateKey（只允许字母数字和 - _ .），
+	// 所以用 "user-1" 而不是 "user:1"。
+	for _, kvp := range [][2]string{
+		{"user-1", "alice"},
+		{"user-2", "bob"},
+		{"other", "x"},
+	} {
+		resp := call(t, conn, 1, Request{Op: OpPut, Key: kvp[0], Value: kvp[1]})
+		if resp.Status != 200 {
+			t.Fatalf("put %s: status %d (%s)", kvp[0], resp.Status, resp.Error)
+		}
+	}
+
+	resp := call(t, conn, 2, Request{Op: OpScan, Prefix: "user-"})
+	if resp.Status != 200 {
+		t.Fatalf("scan status = %d, want 200 (%s)", resp.Status, resp.Error)
+	}
+	if len(resp.Entries) != 2 {
+		t.Fatalf("entries = %d, want 2: %+v", len(resp.Entries), resp.Entries)
+	}
+	if resp.Entries[0].Key != "user-1" || resp.Entries[1].Key != "user-2" {
+		t.Fatalf("顺序不对: %+v", resp.Entries)
+	}
+
+	// limit 截断发生在排序之后：取字典序最小的那条
+	resp = call(t, conn, 3, Request{Op: OpScan, Prefix: "user-", Limit: 1})
+	if len(resp.Entries) != 1 || resp.Entries[0].Key != "user-1" {
+		t.Fatalf("limit 结果 = %+v", resp.Entries)
 	}
 }
 

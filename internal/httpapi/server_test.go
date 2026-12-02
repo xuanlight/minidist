@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"minidist/internal/kv"
+	"minidist/internal/model"
 	"minidist/internal/service"
 )
 
@@ -191,6 +192,9 @@ func (f failingStore) Put(string, string) error    { return f.err }
 func (f failingStore) Get(string) (string, bool)   { return "", false }
 func (f failingStore) Delete(string) (bool, error) { return false, f.err }
 func (f failingStore) Len() int                    { return 0 }
+func (f failingStore) Scan(string, int) ([]model.Entry, error) {
+	return nil, f.err
+}
 
 func TestStorageFailureReturns500(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))

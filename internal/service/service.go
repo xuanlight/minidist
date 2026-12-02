@@ -5,6 +5,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"minidist/internal/model"
 )
 
 // Store 是 service 需要的存储能力。
@@ -15,6 +16,7 @@ type Store interface {
 	Get(key string) (string, bool)
 	Delete(key string) (bool, error)
 	Len() int
+	Scan(prefix string, limit int) ([]model.Entry, error)
 }
 
 const (
@@ -91,4 +93,16 @@ func validateKey(key string) error {
 		}
 	}
 	return nil
+}
+
+func (s *Service) Scan(prefix string, limit int) ([]model.Entry, error) {
+	if len(prefix) > MaxKeyLen {
+		return nil, fmt.Errorf("%w: length %d", ErrInvalidKey, len(prefix))
+	}
+	if limit < 0 {
+		return nil, fmt.Errorf("scan: limit %d < 0", limit)
+	} else if limit > 10000 {
+		return nil, fmt.Errorf("scan: limit %d > 10000", limit)
+	}
+	return s.store.Scan(prefix, limit)
 }

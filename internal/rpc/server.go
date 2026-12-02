@@ -148,8 +148,16 @@ func (s *Server) dispatch(f Frame) Response {
 		return Response{Status: 200}
 
 	case OpScan:
-		// TODO(week5-day4): service 还没有 Scan，需要先把 Entry 抽到共享类型
-		return Response{Status: 501, Error: "scan not implemented"}
+		entries, err := s.svc.Scan(req.Prefix, req.Limit)
+		if err != nil {
+			return statusFromError(err)
+		}
+		// 业务类型 → wire 类型：协议包不引用 model，转换只在这一个地方发生。
+		out := make([]Entry, 0, len(entries))
+		for _, e := range entries {
+			out = append(out, Entry{Key: e.Key, Value: e.Value})
+		}
+		return Response{Status: 200, Entries: out}
 
 	default:
 		return Response{Status: 400, Error: "unknown op"}

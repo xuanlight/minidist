@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 
+	"minidist/internal/model"
 	"minidist/internal/wal"
 )
 
@@ -35,9 +36,9 @@ func (s *Store) SaveSnapshot(path string) error {
 // offset 的语义：快照之后需要重放的 WAL 起始字节。
 func (s *Store) saveSnapshotLocked(path string, offset int64) error {
 	s.mu.RLock()
-	entries := make([]Entry, 0, len(s.m))
+	entries := make([]model.Entry, 0, len(s.m))
 	for k, v := range s.m {
-		entries = append(entries, Entry{Key: k, Value: v})
+		entries = append(entries, model.Entry{Key: k, Value: v})
 	}
 	s.mu.RUnlock()
 
