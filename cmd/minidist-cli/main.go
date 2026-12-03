@@ -55,7 +55,10 @@ func run(args []string, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 
-	kv := newRPCKV(*endpoints, *timeout)
+	kv, err := newKV(*endpoints, *timeout)
+	if err != nil {
+		return err
+	}
 	defer kv.Close()
 
 	switch cmd {

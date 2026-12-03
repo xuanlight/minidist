@@ -31,6 +31,7 @@ type KV interface {
 	Len(ctx context.Context) (int, error)
 	Scan(ctx context.Context, prefix string, limit int) ([]Entry, error)
 }
+
 // Dial 建立到 addr 的连接。dialTimeout 覆盖 TCP 握手阶段。
 func Dial(addr string, dialTimeout time.Duration) (*Client, error) {
 	conn, err := net.DialTimeout("tcp", addr, dialTimeout)
