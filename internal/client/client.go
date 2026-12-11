@@ -25,6 +25,9 @@ type Options struct {
 	MaxDelay    time.Duration       // 退避上限；<=0 用默认
 	DialTimeout time.Duration       // 建连超时；<=0 用默认
 	Rand        func(n int64) int64 // 测试注入；nil 时用 rand.Int64N
+	failureThreshold int
+	Cooldown 	time.Duration
+	Now 		func() time.Time
 }
 
 const (
@@ -88,16 +91,6 @@ func New(opts Options) (*Client, error) {
 	return c, nil
 }
 
-// pick 轮流选一个 endpoint（Day 3 会跳过冷却中的节点）。
-func (c *Client) pick() *endpoint {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	ep := c.eps[c.next%len(c.eps)]
-	c.next++
-	return ep
-}
-
 // client 懒建连：第一次调用某 endpoint 时才 dial。
 func (ep *endpoint) client(dialTimeout time.Duration) (*rpc.Client, error) {
 	ep.mu.Lock()
@@ -128,17 +121,24 @@ func (ep *endpoint) drop() {
 // callOnce 发一次请求，不做任何重试。
 func (c *Client) callOnce(ctx context.Context, req rpc.Request) (rpc.Response, error) {
 	ep := c.pick()
+	if err != nil {
+		return rpc.Response{}, err
+	}
 
 	rc, err := ep.client(c.opts.DialTimeout)
 	if err != nil {
+		c.markFailure(ep)
 		return rpc.Response{}, err
 	}
 
 	resp, err := rc.Call(ctx, req)
 	if err != nil {
 		ep.drop() // 半截读写之后，这条连接不可信
+		c.markFailure(ep)
 		return rpc.Response{}, err
 	}
+
+	c.markSuccess(ep)
 	return resp, nil
 }
 
@@ -182,4 +182,67 @@ func (c *Client) Close() error {
 		ep.drop()
 	}
 	return nil
+}
+
+func (c *Client) now() time.Time {
+	if c.opts.Now != nil {
+		return c.opts.Now()
+	}
+	return time.Now()
+}
+
+func (c *Client) pick() (*endpoint, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	now := c.now()
+	n := len(c.eps)
+	start := c.next
+
+	for i := 0; i < n; i++ {
+		idx := (start + i) % n
+		ep := c.eps[idx]
+
+		if ep.deadUntil.After(now) {
+			continue
+		}
+
+		if !ep.deadUntil.IsZero() {
+			ep.deadUntil = time.Time{}
+			ep.fails = 0
+		}
+
+		c.next = (idx + 1) % n
+		return ep, nil
+	}
+
+	return nil, fmt.Errorf("%w: all %d endpoints cooling down",  ErrNoEndpoint, n)
+}
+
+func (c *Client) markFailure(ep *endpoint) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.opts.fails++
+
+	if c.opts.fails >= 
+}
+
+func (c *Client) markSuccess(ep *endpoint) {
+	c.mu.Unlock()
+	defer c.mu.Unlock()
+
+	ep.fails++
+
+	if ep.fails == c.opts.failureThreshold {
+		ep.deadUntil = c.now().Add(c.opts.Cooldown)
+	}
+}
+
+func (c *Client) markSuccess(ep *endpoint) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	ep.fails = 0
+	ep.deadUntil = time.Time{}
 }
